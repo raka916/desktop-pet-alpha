@@ -14,4 +14,7 @@ contextBridge.exposeInMainWorld('petAPI', {
   onEyeMove: (callback) => {
     ipcRenderer.on('pet:eye', (_event, offset) => callback(offset));
   },
+  onSnap: (callback) => {
+    ipcRenderer.on('pet:snap', () => callback());
+  },
 });

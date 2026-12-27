@@ -24,6 +24,9 @@ const WAVE_MIN_LEG = 0.045;
 const WAVE_REVERSALS_NEEDED = 3;
 const WAVE_COOLDOWN_MS = 1800;
 
+const PEACE_FRAMES_NEEDED = 4;
+const PEACE_COOLDOWN_MS = 3500;
+
 // Landmark pairs for drawing a clean hand skeleton in the preview window
 const HAND_CONNECTIONS = [
   [0, 1], [1, 2], [2, 3], [3, 4],       // thumb
@@ -59,6 +62,8 @@ let waveReversals = []; // timestamps of direction reversals
 
 let lastSwipeAt = 0;
 let lastWaveAt = 0;
+let peaceHoldFrames = 0;
+let lastPeaceAt = 0;
 let badgeTimer = null;
 
 function setStatus(text) {
@@ -84,6 +89,7 @@ function resetGestureState() {
   waveDir = 0;
   waveReversals = [];
   pinchHoldFrames = 0;
+  peaceHoldFrames = 0;
   if (isPinching) {
     isPinching = false;
     window.trackerAPI.sendHandData({ visible: false, pinching: false });
@@ -322,6 +328,29 @@ function detectWave(x, now) {
   return false;
 }
 
+function landmarkDist(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function isPeaceSign(lm, handScale) {
+  const wrist = lm[0];
+  const indexExtended =
+    landmarkDist(lm[8], wrist) > landmarkDist(lm[6], wrist) * 1.18 &&
+    landmarkDist(lm[8], lm[5]) > landmarkDist(lm[6], lm[5]) * 1.1;
+  const middleExtended =
+    landmarkDist(lm[12], wrist) > landmarkDist(lm[10], wrist) * 1.18 &&
+    landmarkDist(lm[12], lm[9]) > landmarkDist(lm[10], lm[9]) * 1.1;
+  const ringCurled =
+    landmarkDist(lm[16], wrist) < landmarkDist(lm[14], wrist) * 1.12;
+  const pinkyCurled =
+    landmarkDist(lm[20], wrist) < landmarkDist(lm[18], wrist) * 1.12;
+  const fingerSpread = landmarkDist(lm[8], lm[12]) > handScale * 0.22;
+
+  return (
+    indexExtended && middleExtended && ringCurled && pinkyCurled && fingerSpread
+  );
+}
+
 function detectSwipe(x, now) {
   if (positionHistory.length < 2) return null;
 
@@ -424,19 +453,36 @@ function processFrame() {
       positionHistory = positionHistory.filter((p) => now - p.t <= 500);
 
       if (!isPinching) {
-        const waved = detectWave(palmX, now);
-        if (waved) {
-          showBadge('Wave! 👋');
-          window.trackerAPI.sendGesture({ type: 'wave' });
+        if (isPeaceSign(lm, handScale)) {
+          peaceHoldFrames++;
+          if (
+            peaceHoldFrames >= PEACE_FRAMES_NEEDED &&
+            now - lastPeaceAt > PEACE_COOLDOWN_MS
+          ) {
+            lastPeaceAt = now;
+            peaceHoldFrames = 0;
+            waveReversals = [];
+            positionHistory = [];
+            showBadge('Peace! 📸', 1800);
+            window.trackerAPI.sendGesture({ type: 'peace' });
+          }
         } else {
-          const swipeDir = detectSwipe(palmX, now);
-          if (swipeDir) {
-            showBadge(`Swipe ${swipeDir}!`);
-            window.trackerAPI.sendGesture({ type: 'swipe', direction: swipeDir });
+          peaceHoldFrames = 0;
+          const waved = detectWave(palmX, now);
+          if (waved) {
+            showBadge('Wave! 👋');
+            window.trackerAPI.sendGesture({ type: 'wave' });
+          } else {
+            const swipeDir = detectSwipe(palmX, now);
+            if (swipeDir) {
+              showBadge(`Swipe ${swipeDir}!`);
+              window.trackerAPI.sendGesture({ type: 'swipe', direction: swipeDir });
+            }
           }
         }
       } else {
-        // Clear wave/swipe buffers while pinching so releasing never falsely swipes
+        // Clear wave/swipe/peace buffers while pinching so releasing never falsely triggers
+        peaceHoldFrames = 0;
         waveReversals = [];
         waveExtremum = null;
         waveDir = 0;

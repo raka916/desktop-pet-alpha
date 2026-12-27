@@ -155,6 +155,150 @@
         transition: opacity 0.08s ease, transform 0.08s ease;
       }
 
+      /* Floating Zzz indicator (shown during sleep) */
+      .zzz {
+        position: absolute;
+        top: 6px;
+        right: 14px;
+        font-family: 'Segoe UI', sans-serif;
+        font-weight: 800;
+        color: #8fd3ff;
+        text-shadow: 0 1px 0 #2d232e, 0 -1px 0 #2d232e, 1px 0 0 #2d232e,
+          -1px 0 0 #2d232e;
+        pointer-events: none;
+        opacity: 0;
+      }
+
+      .zzz span {
+        position: absolute;
+        opacity: 0;
+      }
+
+      .zzz span:nth-child(1) {
+        font-size: 11px;
+        right: 0;
+        top: 18px;
+      }
+
+      .zzz span:nth-child(2) {
+        font-size: 14px;
+        right: -8px;
+        top: 4px;
+      }
+
+      .zzz span:nth-child(3) {
+        font-size: 17px;
+        right: -16px;
+        top: -12px;
+      }
+
+      /* Spinning dizzy stars overhead */
+      .dizzy-stars {
+        position: absolute;
+        top: 12px;
+        left: 50%;
+        width: 74px;
+        height: 22px;
+        margin-left: -37px;
+        pointer-events: none;
+        opacity: 0;
+      }
+
+      .dizzy-stars span {
+        position: absolute;
+        font-size: 16px;
+        line-height: 1;
+        color: #ffd166;
+        text-shadow: 0 1px 0 #423040, 0 -1px 0 #423040, 1px 0 0 #423040,
+          -1px 0 0 #423040;
+      }
+
+      .dizzy-stars span:nth-child(1) {
+        left: 2px;
+        top: 2px;
+      }
+
+      .dizzy-stars span:nth-child(2) {
+        right: 2px;
+        top: 2px;
+      }
+
+      .dizzy-stars span:nth-child(3) {
+        left: 50%;
+        margin-left: -8px;
+        top: -6px;
+      }
+
+      /* Miniature camera prop (shown during photo / peace gesture) */
+      .camera-prop {
+        position: absolute;
+        right: 6px;
+        bottom: 24px;
+        width: 40px;
+        height: 28px;
+        border-radius: 6px;
+        background: #3a3145;
+        border: 3px solid #221c29;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+        pointer-events: none;
+        opacity: 0;
+        transform: translate(-18px, 12px) scale(0.3) rotate(-18deg);
+        transition: opacity 0.16s ease, transform 0.24s cubic-bezier(0.2, 1.35, 0.4, 1);
+      }
+
+      .camera-prop::before {
+        content: '';
+        position: absolute;
+        top: -7px;
+        left: 7px;
+        width: 14px;
+        height: 6px;
+        border-radius: 3px 3px 0 0;
+        background: #534663;
+        border: 2px solid #221c29;
+        border-bottom: none;
+      }
+
+      .camera-lens {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 14px;
+        height: 14px;
+        margin: -7px 0 0 -7px;
+        border-radius: 50%;
+        background: #7ae5ff;
+        border: 3px solid #e9e4f0;
+      }
+
+      .camera-flash {
+        position: absolute;
+        top: 3px;
+        right: 4px;
+        width: 6px;
+        height: 5px;
+        border-radius: 2px;
+        background: #ffe08a;
+      }
+
+      .camera-burst {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 58px;
+        height: 58px;
+        margin: -29px 0 0 -29px;
+        border-radius: 50%;
+        background: radial-gradient(circle, #ffffff 0%, rgba(255, 245, 190, 0.9) 35%, rgba(255, 255, 255, 0) 70%);
+        opacity: 0;
+        transform: scale(0.2);
+        pointer-events: none;
+      }
+
+      #stage.snap .camera-burst {
+        animation: lens-flash 260ms ease-out;
+      }
+
       /* State animations for the placeholder shape */
       #stage[data-state='idle'] #placeholder {
         animation: idle-breathe 2s ease-in-out infinite;
@@ -162,6 +306,19 @@
 
       #stage[data-state='walk'] #placeholder {
         animation: walk-hop 0.36s ease-in-out infinite;
+      }
+
+      #stage[data-state='roll'] #placeholder {
+        border-radius: 50%;
+        width: 72px;
+        height: 72px;
+        transform-origin: center center;
+        animation: tire-roll 0.42s linear infinite;
+      }
+
+      #stage[data-state='roll'] #sprite {
+        transform-origin: center center;
+        animation: tire-roll 0.42s linear infinite;
       }
 
       #stage[data-state='drag'] #placeholder {
@@ -183,6 +340,81 @@
 
       #stage[data-state='fall'] .eye {
         height: 13px;
+      }
+
+      #stage[data-state='sleep'] #placeholder {
+        background: #e67e8a;
+        transform-origin: center bottom;
+        animation: sleep-breathe 3.2s ease-in-out infinite;
+      }
+
+      #stage[data-state='sleep'] .eye {
+        top: 29px;
+        height: 3px;
+        width: 11px;
+        border-radius: 3px;
+      }
+
+      #stage[data-state='sleep'] .zzz {
+        opacity: 1;
+      }
+
+      #stage[data-state='sleep'] .zzz span:nth-child(1) {
+        animation: zzz-float 2.4s ease-in-out infinite;
+      }
+
+      #stage[data-state='sleep'] .zzz span:nth-child(2) {
+        animation: zzz-float 2.4s ease-in-out 0.6s infinite;
+      }
+
+      #stage[data-state='sleep'] .zzz span:nth-child(3) {
+        animation: zzz-float 2.4s ease-in-out 1.2s infinite;
+      }
+
+      #stage[data-state='dizzy'] #placeholder {
+        background: #d98cb3;
+        animation: dizzy-wobble 0.55s ease-in-out infinite alternate;
+      }
+
+      #stage[data-state='dizzy'] .eye {
+        width: 11px;
+        height: 11px;
+        top: 22px;
+        background: transparent;
+        border: 3px solid #2d232e;
+        border-top-color: transparent;
+        animation: dizzy-eye-spin 0.65s linear infinite;
+      }
+
+      #stage[data-state='dizzy'] .mouth {
+        opacity: 1;
+        width: 16px;
+        height: 6px;
+        left: 37px;
+        top: 43px;
+        border-radius: 50%;
+        transform: scale(1) rotate(-8deg);
+      }
+
+      #stage[data-state='dizzy'] .dizzy-stars {
+        opacity: 1;
+        animation: stars-orbit 0.9s ease-in-out infinite alternate;
+      }
+
+      #stage[data-state='photo'] #placeholder {
+        background: #ff8577;
+        animation: photo-pose 0.35s ease-out forwards;
+      }
+
+      #stage[data-state='photo'] .eye {
+        height: 6px;
+        top: 25px;
+        border-radius: 6px 6px 2px 2px;
+      }
+
+      #stage[data-state='photo'] .camera-prop {
+        opacity: 1;
+        transform: translate(0, 0) scale(1) rotate(0deg);
       }
 
       #stage[data-state='wave'] #placeholder {
@@ -248,6 +480,93 @@
         }
       }
 
+      @keyframes tire-roll {
+        from {
+          transform: rotate(0deg);
+        }
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @keyframes sleep-breathe {
+        0%,
+        100% {
+          transform: scale(1.08, 0.84);
+        }
+        50% {
+          transform: scale(1.13, 0.78);
+        }
+      }
+
+      @keyframes zzz-float {
+        0% {
+          opacity: 0;
+          transform: translate(0, 6px) scale(0.75);
+        }
+        40% {
+          opacity: 1;
+        }
+        100% {
+          opacity: 0;
+          transform: translate(6px, -16px) scale(1.1);
+        }
+      }
+
+      @keyframes dizzy-wobble {
+        from {
+          transform: rotate(-10deg) translateX(-4px);
+        }
+        to {
+          transform: rotate(10deg) translateX(4px);
+        }
+      }
+
+      @keyframes dizzy-eye-spin {
+        from {
+          transform: rotate(0deg);
+        }
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @keyframes stars-orbit {
+        from {
+          transform: translateX(-6px) rotate(-8deg);
+        }
+        to {
+          transform: translateX(6px) rotate(8deg);
+        }
+      }
+
+      @keyframes photo-pose {
+        0% {
+          transform: scale(1, 1);
+        }
+        50% {
+          transform: scale(1.06, 0.94) translateY(-6px);
+        }
+        100% {
+          transform: scale(1, 1) translateY(0);
+        }
+      }
+
+      @keyframes lens-flash {
+        0% {
+          opacity: 1;
+          transform: scale(0.35);
+        }
+        45% {
+          opacity: 0.95;
+          transform: scale(1.55);
+        }
+        100% {
+          opacity: 0;
+          transform: scale(1.8);
+        }
+      }
+
       @keyframes wave-hop {
         0%,
         100% {
@@ -289,6 +608,21 @@
           <div class="cheek back"></div>
           <div class="cheek front"></div>
           <div class="mouth"></div>
+        </div>
+        <div class="zzz">
+          <span>z</span>
+          <span>z</span>
+          <span>Z</span>
+        </div>
+        <div class="dizzy-stars">
+          <span>★</span>
+          <span>★</span>
+          <span>★</span>
+        </div>
+        <div class="camera-prop">
+          <div class="camera-lens"></div>
+          <div class="camera-flash"></div>
+          <div class="camera-burst"></div>
         </div>
       </div>
     </div>

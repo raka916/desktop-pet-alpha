@@ -6,11 +6,15 @@ const placeholderEl = document.getElementById('placeholder');
 const FRAME_MS = {
   idle: 400,
   walk: 125,
+  roll: 100,
   drag: 165,
   'air-grab': 165,
   fall: 165,
   wave: 130,
   surprise: 165,
+  sleep: 550,
+  dizzy: 140,
+  photo: 160,
 };
 
 const EYE_MAX_X = 6; // max horizontal eye offset in px
@@ -146,6 +150,19 @@ window.petAPI.onSpritesUpdate((nextSprites) => {
 window.petAPI.onEyeMove((offset) => {
   eyeTarget = offset;
   updateEyeOffset();
+});
+
+let snapTimer = null;
+window.petAPI.onSnap(() => {
+  stage.classList.remove('snap');
+  // Force reflow so rapid snaps restart the flash burst cleanly
+  void stage.offsetWidth;
+  stage.classList.add('snap');
+  if (snapTimer) clearTimeout(snapTimer);
+  snapTimer = setTimeout(() => {
+    stage.classList.remove('snap');
+    snapTimer = null;
+  }, 300);
 });
 
 // Initialize on startup

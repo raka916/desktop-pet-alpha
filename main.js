@@ -12,6 +12,8 @@ const {
   nativeImage,
   protocol,
   session,
+  clipboard,
+  desktopCapturer,
 } = require('electron');
 
 // Must be called before app.whenReady()
@@ -30,25 +32,45 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const PET_SIZE = 128;
-const SPRITE_STATES = ['idle', 'walk', 'drag', 'fall', 'wave', 'surprise'];
+const SPRITE_STATES = ['idle', 'walk', 'roll', 'drag', 'fall', 'wave', 'surprise', 'sleep', 'dizzy', 'photo'];
 
 const TICK_MS = 16; // ~60 FPS
 const WALK_SPEED = 90; // pixels per second
+const ROLL_SPEED = 210; // pixels per second
 const GRAVITY = 1800; // pixels per second^2
-const MAX_FALL_SPEED = 1400;
+const MAX_FALL_SPEED = 1800;
+const MAX_THROW_SPEED = 2200;
+const AIR_DRAG = 0.88; // horizontal retention per second
+const WALL_BOUNCE = 0.65;
+const CEILING_BOUNCE = 0.55;
+const FLOOR_BOUNCE = 0.52;
+const FLOOR_FRICTION = 0.08;
+const FLOOR_BOUNCE_MIN_VY = 260;
+const THROW_MIN_SPEED = 140;
+const HIGH_FALL_HEIGHT = 800; // px above floor
+const DIZZY_DURATION = 4.0;
+const SLEEP_IDLE_MS = 12000;
 const SURPRISE_JUMP_VY = -620;
 const WAVE_DURATION = 1.6;
+const PHOTO_DURATION = 1.6;
+const PHOTO_SHUTTER_DELAY_MS = 450;
 const EYE_LOOK_RANGE = 120; // cursor/hand distance (px) for full eye movement
 const FACE_FLIP_DEADZONE = 35; // px before idling pet turns to face target
 const HAND_ACTIVE_MS = 600;
 const AIR_GRAB_TIMEOUT_MS = 450;
+const DRAG_HISTORY_MS = 120;
 
 let win = null;
 let trackerWin = null;
+let flashWin = null;
 let tray = null;
 let loopTimer = null;
+let photoTimer = null;
 let lastTickTime = Date.now();
+let lastActivityAt = Date.now();
+let lastCursorPos = null;
 let isQuitting = false;
+let isTakingPhoto = false;
 
 let webcamEnabled = true;
 let trackerStatus = 'Starting...';
@@ -66,12 +88,15 @@ const hand = {
 const pet = {
   x: 0,
   y: 0,
+  vx: 0,
   vy: 0,
-  state: 'idle', // 'idle' | 'walk' | 'drag' | 'air-grab' | 'fall' | 'wave' | 'surprise'
+  peakY: 0,
+  state: 'idle', // 'idle' | 'walk' | 'roll' | 'drag' | 'air-grab' | 'fall' | 'wave' | 'surprise' | 'sleep' | 'dizzy' | 'photo'
   facing: 'right', // 'left' | 'right'
   stateTimer: 2,
   dragOffsetX: PET_SIZE / 2,
   dragOffsetY: PET_SIZE / 2,
+  dragHistory: [], // { x, y, t }
   lastSentState: '',
   lastSentFacing: '',
   lastSentEyeX: 0,
@@ -142,6 +167,147 @@ function setState(nextState, duration = 0) {
   if (nextState !== 'idle') {
     sendEye(0, 0);
   }
+}
+
+function recordActivity(now = Date.now()) {
+  lastActivityAt = now;
+  if (pet.state === 'sleep') {
+    setState('idle', randomBetween(1.8, 3.5));
+  }
+}
+
+function recordDragSample(now = Date.now()) {
+  pet.dragHistory.push({ x: pet.x, y: pet.y, t: now });
+  const cutoff = now - DRAG_HISTORY_MS;
+  while (pet.dragHistory.length > 2 && pet.dragHistory[0].t < cutoff) {
+    pet.dragHistory.shift();
+  }
+}
+
+function computeThrowVelocity(now = Date.now()) {
+  const cutoff = now - DRAG_HISTORY_MS;
+  const recent = pet.dragHistory.filter((s) => s.t >= cutoff);
+  if (recent.length < 2) return { vx: 0, vy: 0 };
+
+  const first = recent[0];
+  const last = recent[recent.length - 1];
+  const dt = (last.t - first.t) / 1000;
+  if (dt < 0.015) return { vx: 0, vy: 0 };
+
+  return {
+    vx: clamp((last.x - first.x) / dt, -MAX_THROW_SPEED, MAX_THROW_SPEED),
+    vy: clamp((last.y - first.y) / dt, -MAX_THROW_SPEED, MAX_THROW_SPEED),
+  };
+}
+
+function triggerScreenFlash() {
+  if (flashWin && !flashWin.isDestroyed()) {
+    flashWin.close();
+    flashWin = null;
+  }
+
+  const primary = screen.getPrimaryDisplay();
+  const { x, y, width, height } = primary.bounds;
+
+  flashWin = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    transparent: true,
+    frame: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    focusable: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    hasShadow: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  flashWin.setAlwaysOnTop(true, 'screen-saver');
+  flashWin.setIgnoreMouseEvents(true);
+
+  const html = `<!doctype html><html><head><style>
+    html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;}
+    #f{position:fixed;inset:0;background:#fff;opacity:0.95;animation:flash 240ms ease-out forwards;}
+    @keyframes flash{0%{opacity:0.95;}25%{opacity:0.9;}100%{opacity:0;}}
+  </style></head><body><div id="f"></div></body></html>`;
+
+  flashWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+
+  const closingWin = flashWin;
+  setTimeout(() => {
+    if (closingWin && !closingWin.isDestroyed()) {
+      closingWin.close();
+    }
+    if (flashWin === closingWin) {
+      flashWin = null;
+    }
+  }, 300);
+}
+
+async function captureScreenshotToClipboard() {
+  const primary = screen.getPrimaryDisplay();
+  const scaleFactor = primary.scaleFactor || 1;
+  const thumbWidth = Math.max(1, Math.round(primary.bounds.width * scaleFactor));
+  const thumbHeight = Math.max(1, Math.round(primary.bounds.height * scaleFactor));
+
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'],
+    thumbnailSize: { width: thumbWidth, height: thumbHeight },
+  });
+
+  if (!sources || sources.length === 0) {
+    throw new Error('No screen source available');
+  }
+
+  const displayIdStr = String(primary.id);
+  const match = sources.find((s) => s.display_id === displayIdStr) || sources[0];
+  clipboard.writeImage(match.thumbnail);
+}
+
+function triggerPeacePhoto() {
+  if (isTakingPhoto) return;
+  if (
+    pet.state === 'drag' ||
+    pet.state === 'air-grab' ||
+    pet.state === 'dizzy' ||
+    pet.state === 'fall' ||
+    pet.state === 'surprise'
+  ) {
+    return;
+  }
+
+  isTakingPhoto = true;
+  pet.vx = 0;
+  pet.vy = 0;
+  setState('photo', PHOTO_DURATION);
+
+  if (photoTimer) clearTimeout(photoTimer);
+  photoTimer = setTimeout(async () => {
+    photoTimer = null;
+    try {
+      // Capture cleanly before flashing the screen white
+      await captureScreenshotToClipboard();
+      trackerStatus = 'Screenshot copied!';
+      rebuildTrayMenu();
+    } catch (err) {
+      console.error('Screenshot failed:', err);
+      trackerStatus = 'Screenshot failed';
+      rebuildTrayMenu();
+    }
+    triggerScreenFlash();
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('pet:snap');
+    }
+  }, PHOTO_SHUTTER_DELAY_MS);
 }
 
 function loadSprites() {
@@ -339,9 +505,12 @@ function setupCameraPermissions() {
 
 function dropFromTop() {
   const area = getWorkArea();
+  recordActivity();
   pet.x = area.x + (area.width - PET_SIZE) / 2;
   pet.y = area.y + 40;
+  pet.vx = 0;
   pet.vy = 0;
+  pet.peakY = pet.y;
   moveWindow();
   setState('fall');
 }
@@ -430,21 +599,42 @@ function createTray() {
   rebuildTrayMenu();
 }
 
-function releaseAirGrab() {
-  if (pet.state !== 'air-grab') return;
-  const floorY = getFloorY();
-  if (pet.y < floorY - 1) {
-    pet.vy = 0;
+function releasePetWithThrow(now = Date.now()) {
+  const area = getWorkArea();
+  const floorY = getFloorY(area);
+  const { vx, vy } = computeThrowVelocity(now);
+  pet.dragHistory = [];
+  pet.vx = vx;
+  pet.vy = vy;
+
+  const speed = Math.hypot(vx, vy);
+  if (Math.abs(vx) > 60) {
+    pet.facing = vx > 0 ? 'right' : 'left';
+  }
+
+  if (pet.y < floorY - 1 || speed > THROW_MIN_SPEED) {
+    pet.peakY = Math.min(pet.peakY, pet.y);
     setState('fall');
   } else {
     pet.y = floorY;
+    pet.vx = 0;
+    pet.vy = 0;
+    pet.peakY = floorY;
     moveWindow();
     setState('idle', randomBetween(2, 4));
   }
 }
 
+function releaseAirGrab() {
+  if (pet.state !== 'air-grab') return;
+  releasePetWithThrow(Date.now());
+}
+
 function startLoop() {
   lastTickTime = Date.now();
+  lastActivityAt = lastTickTime;
+  lastCursorPos = screen.getCursorScreenPoint();
+
   loopTimer = setInterval(() => {
     const now = Date.now();
     const dt = Math.min((now - lastTickTime) / 1000, 0.05);
@@ -456,16 +646,29 @@ function startLoop() {
     const minY = area.y;
     const floorY = getFloorY(area);
 
+    const cursor = screen.getCursorScreenPoint();
+    if (
+      !lastCursorPos ||
+      Math.hypot(cursor.x - lastCursorPos.x, cursor.y - lastCursorPos.y) > 2
+    ) {
+      lastCursorPos = { x: cursor.x, y: cursor.y };
+      recordActivity(now);
+    }
+
     if (pet.state === 'drag') {
-      const cursor = screen.getCursorScreenPoint();
+      recordActivity(now);
       pet.x = clamp(cursor.x - pet.dragOffsetX, minX, maxX);
       pet.y = clamp(cursor.y - pet.dragOffsetY, minY, floorY);
+      pet.vx = 0;
       pet.vy = 0;
+      pet.peakY = Math.min(pet.peakY, pet.y);
+      recordDragSample(now);
       moveWindow();
       return;
     }
 
     if (pet.state === 'air-grab') {
+      recordActivity(now);
       if (
         !webcamEnabled ||
         !hand.pinching ||
@@ -480,22 +683,73 @@ function startLoop() {
       const follow = Math.min(dt * 14, 1);
       pet.x += (targetX - pet.x) * follow;
       pet.y += (targetY - pet.y) * follow;
+      pet.vx = 0;
       pet.vy = 0;
+      pet.peakY = Math.min(pet.peakY, pet.y);
+      recordDragSample(now);
       moveWindow();
       return;
     }
 
     if (pet.state === 'fall' || pet.state === 'surprise') {
+      const wasAirborne = pet.y < floorY - 1;
       pet.vy = Math.min(pet.vy + GRAVITY * dt, MAX_FALL_SPEED);
-      pet.y += pet.vy * dt;
+      if (wasAirborne) {
+        pet.vx *= Math.pow(AIR_DRAG, dt);
+      }
 
+      pet.x += pet.vx * dt;
+      pet.y += pet.vy * dt;
+      pet.peakY = Math.min(pet.peakY, pet.y);
+
+      // Left / right screen edge bounce
+      if (pet.x < minX) {
+        pet.x = minX;
+        pet.vx = Math.abs(pet.vx) * WALL_BOUNCE;
+        pet.facing = 'right';
+        sendState();
+      } else if (pet.x > maxX) {
+        pet.x = maxX;
+        pet.vx = -Math.abs(pet.vx) * WALL_BOUNCE;
+        pet.facing = 'left';
+        sendState();
+      }
+
+      // Top screen edge bounce
+      if (pet.y < minY) {
+        pet.y = minY;
+        pet.vy = Math.abs(pet.vy) * CEILING_BOUNCE;
+      }
+
+      // Floor collision
       if (pet.y >= floorY) {
+        const impactVy = pet.vy;
+        const fallHeight = floorY - pet.peakY;
         pet.y = floorY;
-        if (pet.vy > 320) {
-          pet.vy = -pet.vy * 0.25;
+
+        // Dizzy/stunned if dropped from >= 800px above the floor
+        if (pet.state === 'fall' && fallHeight >= HIGH_FALL_HEIGHT && impactVy > 200) {
+          pet.vx = 0;
+          pet.vy = 0;
+          pet.peakY = floorY;
+          moveWindow();
+          setState('dizzy', DIZZY_DURATION);
+          return;
+        }
+
+        if (impactVy > FLOOR_BOUNCE_MIN_VY) {
+          pet.vy = -impactVy * FLOOR_BOUNCE;
+          pet.vx *= 0.8;
+          // Reset peakY after bounce so small rebounds don't re-trigger dizzy
+          pet.peakY = floorY;
         } else {
           pet.vy = 0;
-          setState('idle', randomBetween(2, 4));
+          pet.vx *= Math.pow(FLOOR_FRICTION, dt);
+          pet.peakY = floorY;
+          if (Math.abs(pet.vx) < 25) {
+            pet.vx = 0;
+            setState('idle', randomBetween(2, 4));
+          }
         }
       }
 
@@ -503,8 +757,43 @@ function startLoop() {
       return;
     }
 
-    // Grounded states: wave, walk, idle
+    // Grounded states: dizzy, photo, sleep, wave, roll, walk, idle
     pet.y = floorY;
+    pet.peakY = floorY;
+    pet.vx = 0;
+    pet.vy = 0;
+
+    if (pet.state === 'dizzy') {
+      pet.stateTimer -= dt;
+      if (pet.stateTimer <= 0) {
+        setState('idle', randomBetween(1.8, 3.2));
+      }
+      moveWindow();
+      return;
+    }
+
+    if (pet.state === 'photo') {
+      pet.stateTimer -= dt;
+      if (pet.stateTimer <= 0) {
+        isTakingPhoto = false;
+        setState('idle', randomBetween(1.8, 3.2));
+      }
+      moveWindow();
+      return;
+    }
+
+    if (pet.state === 'sleep') {
+      moveWindow();
+      return;
+    }
+
+    // Check inactivity sleep timer (12s without mouse or hand activity)
+    if (now - lastActivityAt >= SLEEP_IDLE_MS) {
+      setState('sleep');
+      moveWindow();
+      return;
+    }
+
     pet.stateTimer -= dt;
 
     if (pet.state === 'wave') {
@@ -515,9 +804,10 @@ function startLoop() {
       return;
     }
 
-    if (pet.state === 'walk') {
+    if (pet.state === 'walk' || pet.state === 'roll') {
+      const speed = pet.state === 'roll' ? ROLL_SPEED : WALK_SPEED;
       const dir = pet.facing === 'right' ? 1 : -1;
-      pet.x += dir * WALK_SPEED * dt;
+      pet.x += dir * speed * dt;
 
       if (pet.x <= minX) {
         pet.x = minX;
@@ -542,7 +832,7 @@ function startLoop() {
       webcamEnabled && hand.visible && now - hand.lastSeenAt < HAND_ACTIVE_MS;
     const target = handFresh
       ? { x: area.x + hand.x * area.width, y: area.y + hand.y * area.height }
-      : screen.getCursorScreenPoint();
+      : cursor;
 
     const eyeCenterX = pet.x + PET_SIZE / 2;
     const eyeCenterY = pet.y + 80;
@@ -567,11 +857,18 @@ function startLoop() {
       // Stay idling gently while a hand is actively interacting nearby
       if (handFresh) {
         pet.stateTimer = 1.5;
-      } else if (Math.random() < 0.65) {
-        pet.facing = Math.random() < 0.5 ? 'left' : 'right';
-        setState('walk', randomBetween(2, 5.5));
       } else {
-        setState('idle', randomBetween(2, 4));
+        const rollChoice = Math.random();
+        if (rollChoice < 0.25) {
+          // 25% chance to roll like a tire when moving freely
+          pet.facing = Math.random() < 0.5 ? 'left' : 'right';
+          setState('roll', randomBetween(2.0, 4.0));
+        } else if (rollChoice < 0.70) {
+          pet.facing = Math.random() < 0.5 ? 'left' : 'right';
+          setState('walk', randomBetween(2, 5.5));
+        } else {
+          setState('idle', randomBetween(2, 4));
+        }
       }
     }
   }, TICK_MS);
@@ -581,6 +878,9 @@ function createWindow() {
   const area = getWorkArea();
   pet.x = area.x + area.width - PET_SIZE - 160;
   pet.y = getFloorY(area);
+  pet.vx = 0;
+  pet.vy = 0;
+  pet.peakY = pet.y;
   pet.state = 'idle';
   pet.facing = 'left';
   pet.stateTimer = 2;
@@ -620,12 +920,14 @@ function createWindow() {
 
 function createTrackerWindow() {
   trackerWin = new BrowserWindow({
-    width: 356,
-    height: 358,
+    width: 380,
+    height: 380,
+    minWidth: 280,
+    minHeight: 260,
     show: false,
-    resizable: false,
-    minimizable: false,
-    maximizable: false,
+    resizable: true,
+    minimizable: true,
+    maximizable: true,
     title: 'Hand Tracking Preview',
     backgroundColor: '#1f1b24',
     autoHideMenuBar: true,
@@ -663,24 +965,29 @@ ipcMain.handle('pet:get-initial-state', () => ({
 }));
 
 ipcMain.on('pet:drag-start', () => {
+  const now = Date.now();
+  recordActivity(now);
   const cursor = screen.getCursorScreenPoint();
   pet.dragOffsetX = cursor.x - pet.x;
   pet.dragOffsetY = cursor.y - pet.y;
+  pet.vx = 0;
   pet.vy = 0;
+  pet.peakY = pet.y;
+  pet.dragHistory = [];
+  recordDragSample(now);
+  if (photoTimer) {
+    clearTimeout(photoTimer);
+    photoTimer = null;
+    isTakingPhoto = false;
+  }
   setState('drag');
 });
 
 ipcMain.on('pet:drag-end', () => {
   if (pet.state !== 'drag') return;
-  const floorY = getFloorY();
-  if (pet.y < floorY - 1) {
-    pet.vy = 0;
-    setState('fall');
-  } else {
-    pet.y = floorY;
-    moveWindow();
-    setState('idle', randomBetween(2, 4));
-  }
+  const now = Date.now();
+  recordActivity(now);
+  releasePetWithThrow(now);
 });
 
 // Hand tracker IPC handlers
@@ -714,10 +1021,20 @@ ipcMain.on('hand:update', (_event, data) => {
   hand.y = clamp(Number(data.y) || 0.5, 0, 1);
   hand.pinching = Boolean(data.pinching);
   hand.lastSeenAt = now;
+  recordActivity(now);
 
   // Pinching picks the pet up into the air (unless mouse drag is active)
   if (hand.pinching && pet.state !== 'drag' && pet.state !== 'air-grab') {
+    pet.vx = 0;
     pet.vy = 0;
+    pet.peakY = pet.y;
+    pet.dragHistory = [];
+    recordDragSample(now);
+    if (photoTimer) {
+      clearTimeout(photoTimer);
+      photoTimer = null;
+      isTakingPhoto = false;
+    }
     setState('air-grab');
   } else if (!hand.pinching && pet.state === 'air-grab') {
     releaseAirGrab();
@@ -726,10 +1043,17 @@ ipcMain.on('hand:update', (_event, data) => {
 
 ipcMain.on('hand:gesture', (_event, gesture) => {
   if (!webcamEnabled || !gesture) return;
-  if (pet.state === 'drag' || pet.state === 'air-grab') return;
+  recordActivity(Date.now());
+  if (pet.state === 'drag' || pet.state === 'air-grab' || pet.state === 'dizzy') return;
+
+  if (gesture.type === 'peace') {
+    triggerPeacePhoto();
+    return;
+  }
 
   if (gesture.type === 'wave') {
-    if (pet.state === 'idle' || pet.state === 'walk') {
+    if (pet.state === 'idle' || pet.state === 'walk' || pet.state === 'roll') {
+      pet.vx = 0;
       pet.vy = 0;
       setState('wave', WAVE_DURATION);
     }
@@ -737,11 +1061,19 @@ ipcMain.on('hand:gesture', (_event, gesture) => {
   }
 
   if (gesture.type === 'swipe') {
-    if (pet.state === 'idle' || pet.state === 'walk' || pet.state === 'wave') {
+    if (
+      pet.state === 'idle' ||
+      pet.state === 'walk' ||
+      pet.state === 'roll' ||
+      pet.state === 'wave' ||
+      pet.state === 'photo'
+    ) {
       if (gesture.direction === 'left' || gesture.direction === 'right') {
         pet.facing = gesture.direction;
       }
+      pet.vx = gesture.direction === 'left' ? -240 : 240;
       pet.vy = SURPRISE_JUMP_VY;
+      pet.peakY = pet.y;
       setState('surprise');
     }
   }
@@ -771,6 +1103,14 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    if (photoTimer) {
+      clearTimeout(photoTimer);
+      photoTimer = null;
+    }
+    if (flashWin && !flashWin.isDestroyed()) {
+      flashWin.close();
+      flashWin = null;
+    }
     if (loopTimer) {
       clearInterval(loopTimer);
       loopTimer = null;

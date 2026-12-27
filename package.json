@@ -4,10 +4,41 @@
   "description": "A simple Electron desktop pet for Windows",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "build": "electron-builder --win portable",
+    "build:dir": "electron-builder --win dir"
+  },
+  "build": {
+    "appId": "com.local.desktop-pet-alpha",
+    "productName": "Desktop Pet",
+    "asar": false,
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer.js",
+      "index.html",
+      "tracker.js",
+      "tracker-preload.js",
+      "tracker.html",
+      "assets/**/*",
+      "models/**/*",
+      "node_modules/@mediapipe/tasks-vision/**/*"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "portable"
+      ]
+    },
+    "portable": {
+      "artifactName": "${productName}.exe"
+    }
   },
   "devDependencies": {
-    "electron": "^45.8.2"
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.5.0"
