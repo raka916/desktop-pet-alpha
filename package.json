@@ -1,0 +1,15 @@
+{
+  "name": "desktop-pet-alpha",
+  "version": "1.0.0",
+  "description": "A simple Electron desktop pet for Windows",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^45.8.2"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.5.0"
+  }
+}

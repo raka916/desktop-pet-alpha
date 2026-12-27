@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' file: data:; style-src 'self' 'unsafe-inline'; script-src 'self';"
+    />
+    <title>Desktop Pet</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-user-drag: none;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+      }
+
+      #stage {
+        width: 128px;
+        height: 128px;
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+        padding-bottom: 6px;
+        cursor: grab;
+        touch-action: none;
+      }
+
+      #stage.dragging {
+        cursor: grabbing;
+      }
+
+      #pet {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+        transform-origin: center bottom;
+      }
+
+      #pet.flip {
+        transform: scaleX(-1);
+      }
+
+      #sprite {
+        display: none;
+        max-width: 116px;
+        max-height: 116px;
+        width: auto;
+        height: auto;
+        image-rendering: auto;
+        pointer-events: none;
+      }
+
+      /* Placeholder colored shape (shown when no PNG frames are in assets/) */
+      #placeholder {
+        position: relative;
+        width: 78px;
+        height: 70px;
+        border-radius: 36px 36px 26px 26px;
+        background: #ff7a6b;
+        border: 4px solid #423040;
+        box-shadow: inset 0 -10px 0 rgba(0, 0, 0, 0.12);
+        transform-origin: center bottom;
+        pointer-events: none;
+      }
+
+      .eye {
+        position: absolute;
+        top: 22px;
+        width: 9px;
+        height: 11px;
+        border-radius: 50%;
+        background: #2d232e;
+        transform: translate(var(--eye-x, 0px), var(--eye-y, 0px));
+        transition: transform 0.06s ease-out;
+      }
+
+      .eye.back {
+        left: 30px;
+      }
+
+      .eye.front {
+        left: 49px;
+      }
+
+      .cheek {
+        position: absolute;
+        top: 34px;
+        width: 12px;
+        height: 7px;
+        border-radius: 50%;
+        background: rgba(255, 224, 218, 0.75);
+        transform: translate(
+          calc(var(--eye-x, 0px) * 0.35),
+          calc(var(--eye-y, 0px) * 0.35)
+        );
+        transition: transform 0.06s ease-out;
+      }
+
+      .cheek.back {
+        left: 21px;
+      }
+
+      .cheek.front {
+        left: 53px;
+      }
+
+      /* Tiny waving nubs (shown during wave state) */
+      .nub {
+        position: absolute;
+        top: 32px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #ff7a6b;
+        border: 4px solid #423040;
+        opacity: 0;
+        transition: opacity 0.12s ease;
+      }
+
+      .nub.left {
+        left: -12px;
+        transform-origin: right center;
+      }
+
+      .nub.right {
+        right: -12px;
+        transform-origin: left center;
+      }
+
+      /* Cute surprised mouth */
+      .mouth {
+        position: absolute;
+        top: 41px;
+        left: 40px;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #423040;
+        opacity: 0;
+        transform: scale(0.4);
+        transition: opacity 0.08s ease, transform 0.08s ease;
+      }
+
+      /* State animations for the placeholder shape */
+      #stage[data-state='idle'] #placeholder {
+        animation: idle-breathe 2s ease-in-out infinite;
+      }
+
+      #stage[data-state='walk'] #placeholder {
+        animation: walk-hop 0.36s ease-in-out infinite;
+      }
+
+      #stage[data-state='drag'] #placeholder {
+        background: #ff9c6b;
+        transform: scale(0.94, 1.08);
+      }
+
+      #stage[data-state='air-grab'] #placeholder {
+        background: #ff9c6b;
+        box-shadow: 0 0 0 4px rgba(255, 209, 102, 0.7),
+          inset 0 -10px 0 rgba(0, 0, 0, 0.12);
+        transform: scale(0.92, 1.1);
+      }
+
+      #stage[data-state='fall'] #placeholder {
+        background: #ffb26b;
+        transform: scale(0.9, 1.14);
+      }
+
+      #stage[data-state='fall'] .eye {
+        height: 13px;
+      }
+
+      #stage[data-state='wave'] #placeholder {
+        background: #ff8577;
+        animation: wave-hop 0.34s ease-in-out infinite;
+      }
+
+      #stage[data-state='wave'] .eye {
+        height: 6px;
+        top: 25px;
+        border-radius: 6px 6px 2px 2px;
+      }
+
+      #stage[data-state='wave'] .cheek {
+        background: rgba(255, 195, 205, 0.95);
+      }
+
+      #stage[data-state='wave'] .nub {
+        opacity: 1;
+      }
+
+      #stage[data-state='wave'] .nub.left {
+        animation: wave-left 0.28s ease-in-out infinite alternate;
+      }
+
+      #stage[data-state='wave'] .nub.right {
+        animation: wave-right 0.28s ease-in-out infinite alternate;
+      }
+
+      #stage[data-state='surprise'] #placeholder {
+        background: #ffd166;
+        transform: scale(0.9, 1.16);
+      }
+
+      #stage[data-state='surprise'] .eye {
+        width: 11px;
+        height: 15px;
+        top: 19px;
+      }
+
+      #stage[data-state='surprise'] .mouth {
+        opacity: 1;
+        transform: scale(1);
+      }
+
+      @keyframes idle-breathe {
+        0%,
+        100% {
+          transform: scale(1, 1);
+        }
+        50% {
+          transform: scale(1.04, 0.96);
+        }
+      }
+
+      @keyframes walk-hop {
+        0%,
+        100% {
+          transform: translateY(0) rotate(-3deg);
+        }
+        50% {
+          transform: translateY(-9px) rotate(3deg);
+        }
+      }
+
+      @keyframes wave-hop {
+        0%,
+        100% {
+          transform: translateY(0) scale(1.05, 0.94);
+        }
+        50% {
+          transform: translateY(-16px) scale(0.96, 1.06);
+        }
+      }
+
+      @keyframes wave-left {
+        from {
+          transform: translateY(-6px) rotate(-25deg);
+        }
+        to {
+          transform: translateY(-14px) rotate(25deg);
+        }
+      }
+
+      @keyframes wave-right {
+        from {
+          transform: translateY(-14px) rotate(-25deg);
+        }
+        to {
+          transform: translateY(-6px) rotate(25deg);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage" data-state="idle">
+      <div id="pet">
+        <img id="sprite" alt="Desktop pet sprite" draggable="false" />
+        <div id="placeholder">
+          <div class="nub left"></div>
+          <div class="nub right"></div>
+          <div class="eye back"></div>
+          <div class="eye front"></div>
+          <div class="cheek back"></div>
+          <div class="cheek front"></div>
+          <div class="mouth"></div>
+        </div>
+      </div>
+    </div>
+
+    <script src="renderer.js"></script>
+  </body>
+</html>

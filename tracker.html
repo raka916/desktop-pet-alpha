@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline';"
+    />
+    <title>Hand Tracking Preview</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 10px;
+        font-family: 'Segoe UI', sans-serif;
+        font-size: 12px;
+        color: #f3f0f5;
+        background: #1f1b24;
+      }
+
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-bottom: 8px;
+      }
+
+      select {
+        flex: 1;
+        min-width: 0;
+        padding: 4px 6px;
+        border-radius: 6px;
+        border: 1px solid #493f54;
+        background: #2b2532;
+        color: #f3f0f5;
+        font-size: 12px;
+      }
+
+      button {
+        padding: 4px 8px;
+        border-radius: 6px;
+        border: 1px solid #493f54;
+        background: #3a3145;
+        color: #f3f0f5;
+        cursor: pointer;
+        font-size: 12px;
+      }
+
+      button:hover {
+        background: #4b3f59;
+      }
+
+      .viewport {
+        position: relative;
+        width: 320px;
+        height: 240px;
+        border-radius: 8px;
+        overflow: hidden;
+        background: #121016;
+        border: 1px solid #3c3446;
+      }
+
+      video,
+      canvas {
+        position: absolute;
+        inset: 0;
+        width: 320px;
+        height: 240px;
+      }
+
+      video {
+        transform: scaleX(-1);
+        object-fit: cover;
+      }
+
+      #status {
+        margin-top: 8px;
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        color: #d6cee0;
+      }
+
+      #gesture-badge {
+        font-weight: 600;
+        color: #ff9c6b;
+      }
+
+      .hint {
+        margin-top: 4px;
+        color: #9b91a8;
+        font-size: 11px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="bar">
+      <select id="camera-select" title="Select camera"></select>
+      <button id="refresh-btn" title="Refresh cameras">↻</button>
+    </div>
+
+    <div class="viewport">
+      <video id="video" autoplay playsinline muted></video>
+      <canvas id="overlay" width="320" height="240"></canvas>
+    </div>
+
+    <div id="status">
+      <span id="status-text">Initializing MediaPipe (CPU)...</span>
+      <span id="gesture-badge"></span>
+    </div>
+    <div class="hint">
+      Close this window anytime to hide it — tracking keeps running in the tray.
+    </div>
+
+    <script type="module" src="tracker.js"></script>
+  </body>
+</html>
