@@ -13,6 +13,7 @@ const {
   protocol,
   session,
   clipboard,
+  ClipboardItem,
   desktopCapturer,
 } = require('electron');
 
@@ -270,7 +271,9 @@ async function captureScreenshotToClipboard() {
 
   const displayIdStr = String(primary.id);
   const match = sources.find((s) => s.display_id === displayIdStr) || sources[0];
-  clipboard.writeImage(match.thumbnail);
+  const pngBuffer = match.thumbnail.toPNG();
+  const pngBlob = new Blob([pngBuffer], { type: 'image/png' });
+  await clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
 }
 
 function triggerPeacePhoto() {
